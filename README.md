@@ -87,6 +87,19 @@ GET /api/v1/settlements/1001
 
 소비자는 주문 정산과 별개인 `approval_settlements`에 결제별 gross·net 금액을 저장합니다. 같은 이벤트가 다시 오면 기존 행을 유지하며, 같은 결제에서 금액이 달라진 이벤트는 `payment-approval-settlement.v1-dlt`로 이동합니다.
 
+```mermaid
+flowchart TD
+    Kafka["Kafka · payment-approval-settlement.v1"] --> Consumer["승인 정산 Consumer"]
+    Consumer --> Valid{"버전·결제 ID·금액 검증"}
+    Valid -->|통과| Insert["결제 ID로 원장에 삽입"]
+    Valid -->|실패| DLT["payment-approval-settlement.v1-dlt"]
+    Insert -->|신규 결제| Ledger[("MySQL 실제 원장")]
+    Insert -->|이미 기록됨| Compare{"저장된 이벤트 및 금액과 일치?"}
+    Compare -->|일치| Keep["기존 원장 행 유지"]
+    Compare -->|불일치| DLT
+    Ledger --> API["기준일 실제 원장 조회 API"]
+```
+
 2026-12-10 로컬 Kafka 3.7.1과 MySQL 8.0.44에서 정상 승인, 소비 지연, 누락 건 복구, 반복 재처리, 금액 불일치의 DLT 전달을 확인했습니다.
 
 ## 테스트
