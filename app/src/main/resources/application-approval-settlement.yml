@@ -1,0 +1,7 @@
+server:
+  address: 127.0.0.1
+  port: ${SERVER_PORT:8081}
+
+app:
+  approval-settlement:
+    consumer-enabled: ${APPROVAL_SETTLEMENT_CONSUMER_ENABLED:true}

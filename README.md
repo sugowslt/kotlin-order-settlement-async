@@ -81,6 +81,14 @@ GET /api/v1/settlements/1001
 
 `forceFail=true`로 발행하면 Consumer 재시도와 DLT 이동을 확인할 수 있습니다.
 
+## 결제 승인 정산
+
+결제 API와 같은 Kafka를 사용하고 `SPRING_PROFILES_ACTIVE=prod,approval-settlement`로 실행하면 `payment-approval-settlement.v1` 이벤트를 소비합니다. 이 프로필의 기본 HTTP 포트는 `8081`입니다. `GET /api/v1/approval-settlements?date=YYYY-MM-DD`로 한국 시간 기준 실제 원장을 조회합니다.
+
+소비자는 주문 정산과 별개인 `approval_settlements`에 결제별 gross·net 금액을 저장합니다. 같은 이벤트가 다시 오면 기존 행을 유지하며, 같은 결제에서 금액이 달라진 이벤트는 `payment-approval-settlement.v1-dlt`로 이동합니다.
+
+2026-12-10 로컬 Kafka 3.7.1과 MySQL 8.0.44에서 정상 승인, 소비 지연, 누락 건 복구, 반복 재처리, 금액 불일치의 DLT 전달을 확인했습니다.
+
 ## 테스트
 
 ```bash
@@ -89,6 +97,8 @@ cd app
 ```
 
 테스트는 H2 MySQL 호환 모드와 별도 Flyway 마이그레이션을 사용하므로 Docker 없이 실행할 수 있습니다.
+
+2026-12-10 기준 전체 테스트 16개가 통과했습니다.
 
 ## 구현 과정에서 확인한 문제
 
