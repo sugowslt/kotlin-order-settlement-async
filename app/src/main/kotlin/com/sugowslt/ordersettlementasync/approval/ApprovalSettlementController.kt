@@ -11,8 +11,15 @@ import java.time.LocalDate
 @RestController
 @Profile("approval-settlement")
 @RequestMapping("/api/v1/approval-settlements")
-class ApprovalSettlementController(private val ledger: ApprovalSettlementLedger) {
+class ApprovalSettlementController(
+    private val ledger: ApprovalSettlementLedger,
+    private val adjustments: CancellationSettlementLedger,
+) {
     @GetMapping
     fun actual(@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) date: LocalDate) =
         ledger.findByDate(date)
+
+    @GetMapping("/adjustments")
+    fun actualAdjustments(@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) date: LocalDate) =
+        adjustments.findByDate(date)
 }

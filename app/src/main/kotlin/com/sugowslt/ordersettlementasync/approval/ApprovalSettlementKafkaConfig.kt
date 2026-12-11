@@ -23,6 +23,8 @@ class ApprovalSettlementKafkaConfig {
     fun approvalSettlementTopics() = KafkaAdmin.NewTopics(
         TopicBuilder.name(APPROVAL_SETTLEMENT_TOPIC).partitions(1).replicas(1).build(),
         TopicBuilder.name(APPROVAL_SETTLEMENT_DLT).partitions(1).replicas(1).build(),
+        TopicBuilder.name(CANCELLATION_SETTLEMENT_TOPIC).partitions(1).replicas(1).build(),
+        TopicBuilder.name(CANCELLATION_SETTLEMENT_DLT).partitions(1).replicas(1).build(),
     )
 
     @Bean
@@ -30,8 +32,10 @@ class ApprovalSettlementKafkaConfig {
         consumers: ConsumerFactory<String, String>,
         kafka: KafkaTemplate<String, String>,
     ): ConcurrentKafkaListenerContainerFactory<String, String> {
-        val recoverer = DeadLetterPublishingRecoverer(kafka) { _, _ ->
-            TopicPartition(APPROVAL_SETTLEMENT_DLT, -1)
+        val recoverer = DeadLetterPublishingRecoverer(kafka) { record, _ ->
+            val destination = if (record.topic() == CANCELLATION_SETTLEMENT_TOPIC) CANCELLATION_SETTLEMENT_DLT
+                else APPROVAL_SETTLEMENT_DLT
+            TopicPartition(destination, -1)
         }
         recoverer.setFailIfSendResultIsError(true)
         val handler = DefaultErrorHandler(recoverer, FixedBackOff(1000L, 2L))
