@@ -34,15 +34,15 @@
 
 ### 1) `gradlew.bat` 인식 실패
 - 증상
-  - 재현 조건: 루트(`C:\backendgo`)에서 상대 경로 `./gradlew.bat bootRun` 실행
+  - 재현 조건: 루트(`C:\SettleSpan`)에서 상대 경로 `./gradlew.bat bootRun` 실행
   - 에러 로그: `CommandNotFoundException: .\gradlew.bat`
 - 원인
   - `gradlew.bat` 파일은 `project2/app` 하위에 있는데 실행 경로가 루트였음
 - 시도한 해결 방법
-  - 방법 A: `Set-Location c:\backendgo\project2\app` 후 상대 경로 실행
-  - 방법 B: 절대 경로 `c:\backendgo\project2\app\gradlew.bat` 실행
+  - 방법 A: `Set-Location c:\SettleSpan\project2\app` 후 상대 경로 실행
+  - 방법 B: 절대 경로 `c:\SettleSpan\project2\app\gradlew.bat` 실행
 - 최종 해결
-  - 절대 경로 + `-p c:\backendgo\project2\app`로 Gradle 프로젝트 경로를 명시
+  - 절대 경로 + `-p c:\SettleSpan\project2\app`로 Gradle 프로젝트 경로를 명시
 - 선택 이유
   - 방법 A를 선택하지 않은 이유: 백그라운드 터미널의 현재 작업 디렉터리가 보장되지 않아 재현성이 낮음
   - 최종 방법을 선택한 이유: 경로 의존성이 제거되어 자동화/재실행 시 안정적임
