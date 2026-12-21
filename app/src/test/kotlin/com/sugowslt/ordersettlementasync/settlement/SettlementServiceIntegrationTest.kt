@@ -7,6 +7,7 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import java.math.BigDecimal
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 
 @SpringBootTest
@@ -54,6 +55,23 @@ class SettlementServiceIntegrationTest {
 
         assertEquals(SettlementProcessResult.DUPLICATE, duplicateResult)
         assertEquals(1L, settlementRepository.count())
+    }
+
+    @Test
+    fun `maximum ledger amount is stored exactly`() {
+        val amount = BigDecimal("99999999999999999.99")
+        settlementService.process(orderCreatedEvent().copy(amount = amount))
+        assertEquals(amount, settlementRepository.findByOrderId(1001L)?.amount)
+    }
+
+    @Test
+    fun `too many integer digits are rejected before storage`() {
+        for (amount in listOf("100000000000000000", "1E+17")) {
+            assertFailsWith<IllegalArgumentException> {
+                settlementService.process(orderCreatedEvent().copy(amount = BigDecimal(amount)))
+            }
+        }
+        assertEquals(0L, settlementRepository.count())
     }
 
     private fun orderCreatedEvent(

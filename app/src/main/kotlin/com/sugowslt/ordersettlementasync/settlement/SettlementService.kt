@@ -65,9 +65,11 @@ class SettlementService(
         require(event.orderId > 0) { "orderId must be positive" }
         require(event.userId > 0) { "userId must be positive" }
         require(event.amount > BigDecimal.ZERO) { "amount must be positive" }
-        require(event.amount.precision() <= 19) { "amount precision must be 19 digits or fewer" }
+        require(event.amount.precision().toLong() - event.amount.scale() <= 17) {
+            "amount exceeds the 17 integer digits of DECIMAL(19, 2)"
+        }
         require(event.amount.scale() <= 2) { "amount scale must be 2 digits or fewer" }
-        require(event.currency.length == 3) { "currency must be a three-letter code" }
+        require(event.currency.length == 3 && event.currency.all { it in 'A'..'Z' || it in 'a'..'z' }) { "currency must be a three-letter code" }
         require(event.traceId.isNotBlank()) { "traceId must not be blank" }
         require(event.traceId.length <= 100) { "traceId must be 100 characters or fewer" }
     }
