@@ -61,7 +61,7 @@ class OrderEventConsumer(
             }
 
             val count = successCounter.incrementAndGet()
-            if (count % logEvery == 0L) {
+            if (logEvery > 0 && count % logEvery == 0L) {
                 logger.info(
                     "kafka.consume.success.sampled traceId={} count={} topic={} lastKey={}",
                     resolvedTraceId,

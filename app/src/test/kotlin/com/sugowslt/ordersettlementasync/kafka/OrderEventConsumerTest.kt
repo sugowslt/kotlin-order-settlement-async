@@ -75,6 +75,14 @@ class OrderEventConsumerTest {
         assertThat(parsed.orderId).isEqualTo(1003L)
     }
 
+    @Test
+    fun `disabled sample logging does not fail an already processed event`() {
+        val sample = orderCreatedEvent(eventId = "evt-4", orderId = 1004L)
+        val noSamples = OrderEventConsumer(logEvery = 0, settlementProcessor = processor)
+        noSamples.consumeOrderCreated(mapper.writeValueAsString(sample), "order-created.v1", "order:1004", null)
+        assertThat(processedEvents).containsExactly(sample)
+    }
+
     private fun orderCreatedEvent(
         eventId: String,
         orderId: Long,

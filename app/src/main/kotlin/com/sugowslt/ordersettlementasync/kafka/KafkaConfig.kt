@@ -10,6 +10,7 @@ import org.springframework.kafka.core.ConsumerFactory
 import org.springframework.kafka.core.KafkaTemplate
 import org.springframework.kafka.listener.DeadLetterPublishingRecoverer
 import org.springframework.kafka.listener.DefaultErrorHandler
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor
 import org.springframework.util.backoff.ExponentialBackOff
 
 @Configuration
@@ -49,6 +50,16 @@ class KafkaConfig(
             it.addNotRetryableExceptions(IllegalArgumentException::class.java)
             it.setAckAfterHandle(true)
         }
+    }
+
+    // KafkaTemplate.send can wait for metadata before returning a future. Do not queue requests
+    // behind a stalled broker or block the HTTP threads while that happens.
+    @Bean(defaultCandidate = false)
+    fun orderPublishExecutor() = ThreadPoolTaskExecutor().apply {
+        corePoolSize = 2
+        maxPoolSize = 8
+        setQueueCapacity(0)
+        setThreadNamePrefix("order-publish-")
     }
 
     internal fun deadLetterDestination(record: ConsumerRecord<*, *>): TopicPartition =
