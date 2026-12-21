@@ -13,6 +13,9 @@ import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.get
 import java.time.Instant
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 @SpringBootTest(
     properties = [
@@ -163,6 +166,38 @@ class ApprovalSettlementLedgerTest {
             "paymentId":"$id","requestedAtEpochMs":$requestedAt,"currency":"KRW",
             "grossAmount":"$gross","settlementAmount":"$net"}"""
         return ConsumerRecord(APPROVAL_SETTLEMENT_TOPIC, 0, 0, id, event)
+    }
+
+    @Test
+    fun `parallel redeliveries keep one row per cancellation and reject conflicting amounts`() {
+        val time = Instant.parse("2026-12-19T03:00:00Z")
+        val partial = adjustment(905, 43, time, "-3000.00", "-2910.00")
+        val final = adjustment(906, 43, time.plusSeconds(1), "-7000.00", "-6790.00")
+        val records = listOf(partial, final, partial, final, partial, final)
+        val pool = Executors.newFixedThreadPool(records.size)
+        val start = CyclicBarrier(records.size)
+        try {
+            val tasks = records.map { record ->
+                pool.submit {
+                    start.await(10, TimeUnit.SECONDS)
+                    consumer.consumeAdjustment(record)
+                }
+            }
+            tasks.forEach { it.get(15, TimeUnit.SECONDS) }
+        } finally {
+            pool.shutdownNow()
+            pool.awaitTermination(5, TimeUnit.SECONDS)
+        }
+        val sql = "SELECT * FROM cancellation_settlements WHERE payment_id = 43 ORDER BY cancellation_id"
+        val stored = jdbc.queryForList(sql)
+        assertThat(stored).hasSize(2)
+        assertThat(stored.map { it["cancellation_id"].toString() }).containsExactly("905", "906")
+        assertThat(stored.map { it["settlement_amount"].toString() }).containsExactly("-2910.00", "-6790.00")
+        consumer.consumeAdjustment(final)
+        assertThatThrownBy {
+            consumer.consumeAdjustment(adjustment(906, 43, time.plusSeconds(1), "-7000.00", "-6000.00"))
+        }.isInstanceOf(IllegalArgumentException::class.java).hasMessageContaining("Conflicting")
+        assertThat(jdbc.queryForList(sql)).isEqualTo(stored)
     }
 
     private fun adjustment(
