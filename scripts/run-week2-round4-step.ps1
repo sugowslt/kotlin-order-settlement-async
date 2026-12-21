@@ -1,10 +1,12 @@
 param(
     [string]$BaseUrl = "http://localhost:8080",
-    [string]$OutFile = "c:\backendgo\project2\performance-week2-result-round4.json"
+    [string]$OutFile = "c:\backendgo\project2\performance-week2-result-round4.json",
+    [Nullable[long]]$OrderIdBase
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "benchmark-order-ids.ps1")
 
 function Get-P95 {
     param([double[]]$Values)
@@ -18,22 +20,16 @@ function Get-P95 {
 function Invoke-Step {
     param(
         [string]$StepName,
+        [object]$OrderRange,
         [int]$Seconds,
         [int]$Concurrency,
         [int]$TargetRps
     )
 
-    $totalRequests = $Seconds * $TargetRps
-    $basePerWorker = [math]::Floor($totalRequests / $Concurrency)
-    $remainder = $totalRequests % $Concurrency
     $jobs = @()
-
-    for ($worker = 1; $worker -le $Concurrency; $worker++) {
-        $requestsForWorker = $basePerWorker
-        if ($worker -le $remainder) { $requestsForWorker += 1 }
-
+    foreach ($lane in (Get-BenchmarkOrderWorkers $OrderRange)) {
         $jobs += Start-Job -ScriptBlock {
-            param($RequestsForWorker, $BaseUrl, $Worker, $TargetRps, $Concurrency)
+            param($RequestsForWorker, $BaseUrl, $Worker, $TargetRps, $Concurrency, [long]$FirstOrderId)
             $rows = New-Object System.Collections.Generic.List[object]
             $workerRps = [math]::Max(1.0, [double]$TargetRps / [double]$Concurrency)
             $targetIntervalMs = [math]::Max(1.0, 1000.0 / $workerRps)
@@ -45,7 +41,7 @@ function Invoke-Step {
                     Start-Sleep -Milliseconds ([int][math]::Max(1, ($nextTick - $now).TotalMilliseconds))
                 }
 
-                $orderId = [int64](([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() * 10) + $Worker)
+                $orderId = $FirstOrderId + [long]$i * $Concurrency
                 $traceId = "trace-week2-round4-{0}-{1}" -f $Worker, ([guid]::NewGuid().ToString("N").Substring(0, 8))
 
                 $bodyObj = @{
@@ -79,7 +75,7 @@ function Invoke-Step {
             }
 
             return $rows
-        } -ArgumentList $requestsForWorker, $BaseUrl, $worker, $TargetRps, $Concurrency
+        } -ArgumentList $lane.requests, $BaseUrl, $lane.worker, $TargetRps, $Concurrency, $lane.firstOrderId
     }
 
     Wait-Job -Job $jobs | Out-Null
@@ -114,10 +110,13 @@ $steps = @(
     @{ name = "S6"; seconds = 90; concurrency = 220; targetRps = 1800 }
 )
 
+$orderPlan = @(New-BenchmarkOrderPlan -Steps $steps -OrderIdBase $OrderIdBase)
+Write-Host "[Order IDs] $($orderPlan[0].firstOrderId)..$($orderPlan[-1].lastOrderId)"
 $results = @()
-foreach ($step in $steps) {
+for ($s = 0; $s -lt $steps.Count; $s++) {
+    $step = $steps[$s]
     Write-Host "[Step $($step.name)] sec=$($step.seconds), c=$($step.concurrency), rps=$($step.targetRps)"
-    $results += Invoke-Step -StepName $step.name -Seconds $step.seconds -Concurrency $step.concurrency -TargetRps $step.targetRps
+    $results += Invoke-Step -OrderRange $orderPlan[$s] -StepName $step.name -Seconds $step.seconds -Concurrency $step.concurrency -TargetRps $step.targetRps
     Start-Sleep -Seconds 25
 }
 

@@ -5,16 +5,18 @@ param(
     [int]$Seconds = 60,
     [int]$Concurrency = 100,
     [int]$TargetRps = 900,
-    [double]$FailRatio = 0.0
+    [double]$FailRatio = 0.0,
+    [Nullable[long]]$OrderIdBase
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "benchmark-order-ids.ps1")
 
 function Get-P95 {
     param([double[]]$Values)
     if ($Values.Count -eq 0) { return 0.0 }
-    $sorted = $Values | Sort-Object
+    $sorted = @($Values | Sort-Object)
     $idx = [math]::Ceiling($sorted.Count * 0.95) - 1
     if ($idx -lt 0) { $idx = 0 }
     return [math]::Round([double]$sorted[$idx], 2)
@@ -22,23 +24,17 @@ function Get-P95 {
 
 function Invoke-Load {
     param(
+        [object]$OrderRange,
         [int]$Seconds,
         [int]$Concurrency,
         [int]$TargetRps,
         [double]$FailRatio
     )
 
-    $totalRequests = $Seconds * $TargetRps
-    $basePerWorker = [math]::Floor($totalRequests / $Concurrency)
-    $remainder = $totalRequests % $Concurrency
     $jobs = @()
-
-    for ($worker = 1; $worker -le $Concurrency; $worker++) {
-        $requestsForWorker = $basePerWorker
-        if ($worker -le $remainder) { $requestsForWorker += 1 }
-
+    foreach ($lane in (Get-BenchmarkOrderWorkers $OrderRange)) {
         $jobs += Start-Job -ScriptBlock {
-            param($RequestsForWorker, $FailRatio, $BaseUrl, $Worker, $TargetRps, $Concurrency, $Label)
+            param($RequestsForWorker, $FailRatio, $BaseUrl, $Worker, $TargetRps, $Concurrency, $Label, [long]$FirstOrderId)
             $rows = New-Object System.Collections.Generic.List[object]
             $workerRps = [math]::Max(1.0, [double]$TargetRps / [double]$Concurrency)
             $targetIntervalMs = [math]::Max(1.0, 1000.0 / $workerRps)
@@ -50,7 +46,7 @@ function Invoke-Load {
                     Start-Sleep -Milliseconds ([int][math]::Max(1, ($nextTick - $now).TotalMilliseconds))
                 }
 
-                $orderId = [int64](([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() * 10) + $Worker)
+                $orderId = $FirstOrderId + [long]$i * $Concurrency
                 $traceId = "trace-kafka-compare-{0}-{1}-{2}" -f $Label, $Worker, ([guid]::NewGuid().ToString("N").Substring(0, 8))
                 $forceFail = ((Get-Random -Minimum 0.0 -Maximum 1.0) -lt $FailRatio)
 
@@ -85,7 +81,7 @@ function Invoke-Load {
             }
 
             return $rows
-        } -ArgumentList $requestsForWorker, $FailRatio, $BaseUrl, $worker, $TargetRps, $Concurrency, $Label
+        } -ArgumentList $lane.requests, $FailRatio, $BaseUrl, $lane.worker, $TargetRps, $Concurrency, $Label, $lane.firstOrderId
     }
 
     Wait-Job -Job $jobs | Out-Null
@@ -114,8 +110,11 @@ function Invoke-Load {
     }
 }
 
+$steps = @(@{ seconds = $Seconds; targetRps = $TargetRps; concurrency = $Concurrency })
+$orderPlan = @(New-BenchmarkOrderPlan -Steps $steps -OrderIdBase $OrderIdBase)
+Write-Host "[Order IDs] $($orderPlan[0].firstOrderId)..$($orderPlan[-1].lastOrderId)"
 Write-Host "[Run] label=$Label sec=$Seconds c=$Concurrency rps=$TargetRps"
-$result = Invoke-Load -Seconds $Seconds -Concurrency $Concurrency -TargetRps $TargetRps -FailRatio $FailRatio
+$result = Invoke-Load -OrderRange $orderPlan[0] -Seconds $Seconds -Concurrency $Concurrency -TargetRps $TargetRps -FailRatio $FailRatio
 
 $result | ConvertTo-Json -Depth 4 | Set-Content -Path $OutFile -Encoding UTF8
 $result | Format-Table label,seconds,concurrency,targetRps,requests,errors,errorRate,avgMs,p95Ms,tps -AutoSize | Out-String | Write-Host

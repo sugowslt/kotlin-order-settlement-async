@@ -1,10 +1,12 @@
 param(
     [string]$BaseUrl = "http://localhost:8080",
-    [string]$OutFile = "c:\backendgo\project2\performance-week2-result.json"
+    [string]$OutFile = "c:\backendgo\project2\performance-week2-result.json",
+    [Nullable[long]]$OrderIdBase
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "benchmark-order-ids.ps1")
 
 function Get-P95 {
     param([double[]]$Values)
@@ -18,29 +20,17 @@ function Get-P95 {
 function Invoke-Scenario {
     param(
         [string]$Name,
+        [object]$OrderRange,
         [int]$Seconds,
         [int]$Concurrency,
         [double]$FailRatio,
         [int]$TargetRps
     )
 
-    $totalRequests = $Seconds * $TargetRps
-    if ($totalRequests -lt $Concurrency) {
-        $totalRequests = $Concurrency
-    }
-
-    $basePerWorker = [math]::Floor($totalRequests / $Concurrency)
-    $remainder = $totalRequests % $Concurrency
     $jobs = @()
-
-    for ($worker = 1; $worker -le $Concurrency; $worker++) {
-        $requestsForWorker = $basePerWorker
-        if ($worker -le $remainder) {
-            $requestsForWorker += 1
-        }
-
+    foreach ($lane in (Get-BenchmarkOrderWorkers $OrderRange)) {
         $jobs += Start-Job -ScriptBlock {
-            param($RequestsForWorker, $FailRatio, $BaseUrl, $Worker, $TargetRps, $Concurrency)
+            param($RequestsForWorker, $FailRatio, $BaseUrl, $Worker, $TargetRps, $Concurrency, [long]$FirstOrderId)
 
             $rows = New-Object System.Collections.Generic.List[object]
             $workerRps = [math]::Max(1.0, [double]$TargetRps / [double]$Concurrency)
@@ -53,7 +43,7 @@ function Invoke-Scenario {
                     Start-Sleep -Milliseconds ([int][math]::Max(1, ($nextTick - $now).TotalMilliseconds))
                 }
 
-                $orderId = [int64](([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() * 10) + $Worker)
+                $orderId = $FirstOrderId + [long]$i * $Concurrency
                 $forceFail = ((Get-Random -Minimum 0.0 -Maximum 1.0) -lt $FailRatio)
                 $traceId = "trace-week2-{0}-{1}" -f $Worker, ([guid]::NewGuid().ToString("N").Substring(0, 8))
 
@@ -92,7 +82,7 @@ function Invoke-Scenario {
             }
 
             return $rows
-        } -ArgumentList $requestsForWorker, $FailRatio, $BaseUrl, $worker, $TargetRps, $Concurrency
+        } -ArgumentList $lane.requests, $FailRatio, $BaseUrl, $lane.worker, $TargetRps, $Concurrency, $lane.firstOrderId
     }
 
     Wait-Job -Job $jobs | Out-Null
@@ -122,19 +112,22 @@ function Invoke-Scenario {
     }
 }
 
-Write-Host "[Warmup] 60s, concurrency=10"
-Invoke-Scenario -Name "Warmup" -Seconds 30 -Concurrency 10 -FailRatio 0.0 -TargetRps 100 | Out-Null
-Start-Sleep -Seconds 10
-
+$steps = @(
+    @{ name = "Warmup"; seconds = 30; concurrency = 10; targetRps = 100; failRatio = 0.0; pause = 10 },
+    @{ name = "A"; seconds = 60; concurrency = 10; targetRps = 120; failRatio = 0.0; pause = 15 },
+    @{ name = "B"; seconds = 180; concurrency = 50; targetRps = 300; failRatio = 0.0; pause = 20 },
+    @{ name = "C"; seconds = 180; concurrency = 30; targetRps = 200; failRatio = 0.05; pause = 0 }
+)
+$orderPlan = @(New-BenchmarkOrderPlan -Steps $steps -OrderIdBase $OrderIdBase)
+Write-Host "[Order IDs] $($orderPlan[0].firstOrderId)..$($orderPlan[-1].lastOrderId)"
 $results = @()
-Write-Host "[Scenario A] 60s, concurrency=10"
-$results += Invoke-Scenario -Name "A" -Seconds 60 -Concurrency 10 -FailRatio 0.0 -TargetRps 120
-Start-Sleep -Seconds 15
-Write-Host "[Scenario B] 180s, concurrency=50"
-$results += Invoke-Scenario -Name "B" -Seconds 180 -Concurrency 50 -FailRatio 0.0 -TargetRps 300
-Start-Sleep -Seconds 20
-Write-Host "[Scenario C] 180s, concurrency=30, failRatio=0.05"
-$results += Invoke-Scenario -Name "C" -Seconds 180 -Concurrency 30 -FailRatio 0.05 -TargetRps 200
+for ($s = 0; $s -lt $steps.Count; $s++) {
+    $step = $steps[$s]
+    Write-Host "[$($step.name)] sec=$($step.seconds), c=$($step.concurrency), rps=$($step.targetRps), failRatio=$($step.failRatio)"
+    $result = Invoke-Scenario -OrderRange $orderPlan[$s] -Name $step.name -Seconds $step.seconds -Concurrency $step.concurrency -FailRatio $step.failRatio -TargetRps $step.targetRps
+    if ($step.name -ne "Warmup") { $results += $result }
+    if ($step.pause -gt 0) { Start-Sleep -Seconds $step.pause }
+}
 
 $results | ConvertTo-Json -Depth 4 | Set-Content -Path $OutFile -Encoding UTF8
 $results | Format-Table scenario,seconds,concurrency,requests,errors,errorRate,avgMs,p95Ms,tps -AutoSize | Out-String | Write-Host
